@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QWidget,QHBoxLayout,QVBoxLayout,QGridLayout,
 from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
 import vtkmodules.vtkRenderingOpenGL2
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
-from vtkmodules.vtkRenderingCore import vtkActor2D,vtkPolyDataMapper2D,vtkRenderer,vtkActor,vtkPolyDataMapper,vtkCellPicker
+from vtkmodules.vtkRenderingCore import vtkCoordinate,vtkActor2D,vtkPolyDataMapper2D,vtkRenderer,vtkActor,vtkPolyDataMapper,vtkCellPicker
 from vtkmodules.vtkCommonCore import vtkPoints
 from vtkmodules.vtkCommonDataModel import vtkPolyData,vtkCellArray,vtkStaticCellLocator
 from vtkmodules.util.numpy_support import numpy_to_vtk,numpy_to_vtkIdTypeArray
@@ -128,6 +128,9 @@ class Studio(QWidget):
             row.addWidget(button)
         self.info=QLabel('Open a scan')
         self.info.setWordWrap(True)
+        self.feedback=QLabel()
+        self.feedback.setWordWrap(True)
+        side.addWidget(self.feedback)
         side.addWidget(self.info)
         side.addStretch()
         self.timer=QTimer(self)
@@ -160,6 +163,20 @@ class Studio(QWidget):
                              if point else 'X —    Y —    Z —   mm')
         return (x,y,0),point
 
+    def edge_hit(self,start,end):
+        # Search back along the drawn segment, even if Qt skipped mouse moves.
+        delta=np.subtract(start,end)
+        length=np.linalg.norm(delta)
+        scale=self.canvas.GetRenderWindow().GetSize()[0]/max(1,self.canvas.width())
+        if length>=4:
+            for distance in range(1,int(min(length-3,18*scale))+1):
+                x,y,_=np.rint(end+delta*(distance/length)).astype(int)
+                if self.picker.Pick(int(x),int(y),0,self.scene):
+                    return (x,y,0),self.picker.GetPickPosition()
+        if self.last_hit and np.linalg.norm(np.subtract(end,self.last_hit[0]))<=30*scale:
+            return self.last_hit
+        return end,None
+
     def eventFilter(self,obj,event):
         if obj is not self.canvas or self.mesh is None or not self.isEnabled():
             return False
@@ -173,6 +190,8 @@ class Studio(QWidget):
             if self.stroke:
                 start,_,index=self.stroke
                 end,point=self.hit(event.position())
+                if point:
+                    self.last_hit=(end,point)
                 self.penmap.SetInputData(surface([start,end]))
                 self.preview.GetProperty().SetColor(*(COLORS[index] if point else (1,.2,.2)))
                 self.preview.VisibilityOn()
@@ -189,19 +208,23 @@ class Studio(QWidget):
         screen,point=self.hit(event.position())
         if kind==QEvent.MouseButtonPress:
             self.canvas.setFocus()
+            self.feedback.clear()
+            self.last_hit=None
             if point:
                 self.stroke=(screen,point,self.cut_number.currentIndex())
             else:
                 self.info.setText('Start on the scan surface')
         elif self.stroke:
             start,a,index=self.stroke
+            snapped=point is None
+            if snapped:
+                screen,point=self.edge_hit(start,screen)
             self.cancel_stroke()
             if point is None or np.linalg.norm(np.subtract(screen,start))<4:
-                self.info.setText('Drag between two points on the scan')
+                self.feedback.setText('Not saved. Release on the scan or close to its edge.')
                 return True
-            if abs(point[self.axis.currentIndex()]-a[self.axis.currentIndex()])<.001:
-                self.info.setText('Draw along Travel or change the Travel axis')
-                return True
+            note=' (snapped to edge)' if snapped else ''
+            self.feedback.setText(f'Cut {index+1} recorded{note}. Check preview below.')
             self.manual.setChecked(True)
             self.setpoint(index*2,a)
             self.setpoint(index*2+1,point)
@@ -236,6 +259,7 @@ class Studio(QWidget):
         self.cancel_stroke()
         self.readout.setText('X —    Y —    Z —   mm')
         if new:
+            self.feedback.clear()
             self.pencil.setChecked(False)
             self.cut_number.setCurrentIndex(0)
         self.mesh=mesh
@@ -293,6 +317,19 @@ class Studio(QWidget):
         cuts=self.cuts()
         if cuts['points']:
             for pair,color in zip(cuts['points'],COLORS):
+                # Draw the reference segment over the scan even on convex shells.
+                coords=vtkCoordinate()
+                coords.SetCoordinateSystemToWorld()
+                mapper=vtkPolyDataMapper2D()
+                mapper.SetTransformCoordinate(coords)
+                mapper.SetInputData(surface(pair))
+                segment=vtkActor2D()
+                segment.SetMapper(mapper)
+                segment.PickableOff()
+                segment.GetProperty().SetColor(*color)
+                segment.GetProperty().SetLineWidth(3)
+                self.scene.AddActor(segment)
+                self.guides.append(segment)
                 data=surface(pair)
                 cells=vtkCellArray()
                 for i in (0,1):

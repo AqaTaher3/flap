@@ -42,7 +42,15 @@ from PySide6.QtCore import QEvent,QPointF
 from PySide6.QtGui import QMouseEvent
 app.sendEvent(s.canvas,QMouseEvent(QEvent.MouseMove,QPointF(center),QPointF(s.canvas.mapToGlobal(center)),Qt.NoButton,Qt.NoButton,Qt.NoModifier))
 assert '—' not in s.readout.text()
+# Release a few pixels past the silhouette, with no intermediate move.
+edge=next(center+QPoint(0,i) for i in range(1,center.y()) if s.hit(center+QPoint(0,i))[1] is None)
+QTest.mousePress(s.canvas,Qt.LeftButton,pos=center)
+QTest.mouseRelease(s.canvas,Qt.LeftButton,pos=edge+QPoint(0,4))
+assert 'snapped' in s.feedback.text() and s.cuts()!=before
+assert s.cuts()['points'][0][1][1]<-40
 s.pencil.click()
+s.draw()
+assert len([a for a in s.guides if a.IsA('vtkActor2D')])==2
 s.draw()
 camera=s.scene.GetActiveCamera()
 t=time.perf_counter()

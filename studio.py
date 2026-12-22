@@ -1,11 +1,11 @@
 import numpy as np
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QTimer, Qt, QEvent
 from PySide6.QtWidgets import (QWidget,QHBoxLayout,QVBoxLayout,QGridLayout,
     QDoubleSpinBox,QPushButton,QLabel,QCheckBox,QComboBox)
 from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
 import vtkmodules.vtkRenderingOpenGL2
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
-from vtkmodules.vtkRenderingCore import vtkRenderer,vtkActor,vtkPolyDataMapper,vtkCellPicker
+from vtkmodules.vtkRenderingCore import vtkActor2D,vtkPolyDataMapper2D,vtkRenderer,vtkActor,vtkPolyDataMapper,vtkCellPicker
 from vtkmodules.vtkCommonCore import vtkPoints
 from vtkmodules.vtkCommonDataModel import vtkPolyData,vtkCellArray,vtkStaticCellLocator
 from vtkmodules.util.numpy_support import numpy_to_vtk,numpy_to_vtkIdTypeArray
@@ -95,7 +95,31 @@ class Studio(QWidget):
         self.panel.setEnabled(False)
         self.manual.toggled.connect(self.panel.setEnabled)
         self.manual.toggled.connect(lambda on:bands.setMinimum(3 if on else 2))
-        side.addWidget(QLabel('Left drag rotates · Middle drag pans · Wheel zooms'))
+        self.stroke=None
+        self.preview=vtkActor2D()
+        self.penmap=vtkPolyDataMapper2D()
+        self.preview.SetMapper(self.penmap)
+        self.preview.GetProperty().SetLineWidth(3)
+        self.preview.PickableOff()
+        self.preview.VisibilityOff()
+        self.scene.AddActor(self.preview)
+        self.readout=QLabel('X —    Y —    Z —   mm')
+        self.readout.setStyleSheet('background:#102032;color:#78efe2;padding:7px;font: bold 13px Consolas')
+        side.addWidget(self.readout)
+        penrow=QHBoxLayout()
+        self.pencil=QPushButton('✎ Draw cut')
+        self.pencil.setCheckable(True)
+        self.pencil.setStyleSheet('QPushButton:checked{background:#126964;color:white;}')
+        self.cut_number=QComboBox()
+        self.cut_number.addItems(['1 · Orange','2 · Teal'])
+        penrow.addWidget(self.pencil)
+        penrow.addWidget(self.cut_number)
+        side.addLayout(penrow)
+        self.help=QLabel('Left drag rotates · Middle drag pans · Wheel zooms')
+        side.addWidget(self.help)
+        self.pencil.toggled.connect(self.pencil_mode)
+        self.canvas.setMouseTracking(True)
+        self.canvas.installEventFilter(self)
         row=QHBoxLayout()
         side.addLayout(row)
         for title,direction in [('Top',(0,0,1)),('Front',(0,-1,0)),('Side',(1,0,0)),('Iso',(1,-1,1))]:
@@ -113,6 +137,78 @@ class Studio(QWidget):
             field.valueChanged.connect(self.schedule)
         self.manual.toggled.connect(self.schedule)
         self.axis.currentIndexChanged.connect(self.schedule)
+
+    def pencil_mode(self, enabled):
+        self.cancel_stroke()
+        self.canvas.setCursor(Qt.CrossCursor if enabled else Qt.ArrowCursor)
+        self.help.setText('Drag on surface · Esc cancels · Turn off to rotate' if enabled
+                          else 'Left drag rotates · Middle drag pans · Wheel zooms')
+
+    def cancel_stroke(self):
+        self.stroke=None
+        self.preview.VisibilityOff()
+        self.canvas.update()
+
+    def hit(self, pos):
+        width,height=self.canvas.GetRenderWindow().GetSize()
+        x=round(pos.x()*width/max(1,self.canvas.width()))
+        y=height-1-round(pos.y()*height/max(1,self.canvas.height()))
+        point=None
+        if self.picker.Pick(x,y,0,self.scene):
+            point=self.picker.GetPickPosition()
+        self.readout.setText('   '.join(f'{k} {v:.3f}' for k,v in zip('XYZ',point))+' mm'
+                             if point else 'X —    Y —    Z —   mm')
+        return (x,y,0),point
+
+    def eventFilter(self,obj,event):
+        if obj is not self.canvas or self.mesh is None or not self.isEnabled():
+            return False
+        kind=event.type()
+        if kind==QEvent.Leave:
+            self.readout.setText('X —    Y —    Z —   mm')
+        if kind==QEvent.KeyPress and event.key()==Qt.Key_Escape:
+            self.cancel_stroke()
+            return True
+        if kind==QEvent.MouseMove:
+            if self.stroke:
+                start,_,index=self.stroke
+                end,point=self.hit(event.position())
+                self.penmap.SetInputData(surface([start,end]))
+                self.preview.GetProperty().SetColor(*(COLORS[index] if point else (1,.2,.2)))
+                self.preview.VisibilityOn()
+                self.canvas.update()
+                return True
+            if not event.buttons():
+                self.hit(event.position())
+        if not self.pencil.isChecked():
+            return False
+        if self.stroke and kind in (QEvent.Wheel,QEvent.MouseButtonPress):
+            return True
+        if kind not in (QEvent.MouseButtonPress,QEvent.MouseButtonRelease) or event.button()!=Qt.LeftButton:
+            return False
+        screen,point=self.hit(event.position())
+        if kind==QEvent.MouseButtonPress:
+            self.canvas.setFocus()
+            if point:
+                self.stroke=(screen,point,self.cut_number.currentIndex())
+            else:
+                self.info.setText('Start on the scan surface')
+        elif self.stroke:
+            start,a,index=self.stroke
+            self.cancel_stroke()
+            if point is None or np.linalg.norm(np.subtract(screen,start))<4:
+                self.info.setText('Drag between two points on the scan')
+                return True
+            if abs(point[self.axis.currentIndex()]-a[self.axis.currentIndex()])<.001:
+                self.info.setText('Draw along Travel or change the Travel axis')
+                return True
+            self.manual.setChecked(True)
+            self.setpoint(index*2,a)
+            self.setpoint(index*2+1,point)
+            self.cut_number.setCurrentIndex(1-index)
+            self.active.setCurrentIndex(2*(1-index))
+            self.schedule()
+        return True
 
     def schedule(self,*args):
         self.timer.start(20)
@@ -137,6 +233,11 @@ class Studio(QWidget):
         return actor
 
     def load(self,mesh,new):
+        self.cancel_stroke()
+        self.readout.setText('X —    Y —    Z —   mm')
+        if new:
+            self.pencil.setChecked(False)
+            self.cut_number.setCurrentIndex(0)
         self.mesh=mesh
         if self.model:
             self.scene.RemoveActor(self.model)

@@ -10,6 +10,8 @@ Load STL/OBJ/PLY in mm with length along X. Run Fill all holes on the original s
 
 ### Half-lap joints and K2 Plus
 
+Hover over the scan for XYZ in mm. Enable Draw cut and drag with the left button between two points on the surface. Release to fill both XYZ rows and advance to the other cut. The segment defines the direction of an extended cut. Escape or releasing off the model preserves the previous points. Turn Draw cut off to rotate.
+
 Set Overlap in mm (default 10). Automatic mode cuts at X thirds. In Manual XYZ select two endpoints per joint by right-clicking or typing. Rotate with left drag, pan with middle drag and zoom with the wheel. The orange and teal pairs show strip boundaries, not the internal seam. The line through the two points extends across the scan. Keep the strips separate and avoid ribs, holes and folds.
 
 With Y travel and zero tilt, the scan should run along X with the outer surface facing +Z. Tilt rotates the thickness direction about Travel. For X travel the through axis starts at Y, for Z it starts at X. The higher side along the through axis belongs to the right part. The lower side belongs to the left. Use a single wall with nearly constant thickness. The interface approximates the mid-surface with 1 mm ray sampling and nearest valid samples for missing rays. No glue clearance is subtracted. Inspect the seam and print a test coupon first.

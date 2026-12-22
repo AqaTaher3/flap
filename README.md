@@ -6,17 +6,15 @@ Windows / Python 3.12
     .venv\Scripts\python -m pip install -r requirements.txt
     .venv\Scripts\python main.py
 
-Load STL/OBJ/PLY in mm with length along X. Run Fill all holes on the original scan. This caps all simple boundaries within 0.1 mm of their fitted plane. Inspect intentional openings first. The target is a face count. Failed accuracy or topology checks retry with more faces, then keep the repaired mesh. Check report.json. Error is sampled, not a certified bound. Cuts alternate across Y with zero clearance. Output requires three individual closed solids. Run test_pipeline.py for smoke tests.
+Load STL/OBJ/PLY in mm with length along X. Run Fill all holes on the original scan. This caps all simple boundaries within 0.1 mm of their fitted plane. Inspect intentional openings first. The target is a face count. Failed accuracy or topology checks retry with more faces, then keep the repaired mesh. Check report.json. Error is sampled, not a certified bound. The joints have zero clearance. Output requires three individual closed solids. Run test_pipeline.py for smoke tests.
 
-### Live XYZ cuts
+### Half-lap joints and K2 Plus
 
-Install the updated requirements including VTK. Rotate with left drag, pan with middle drag and zoom with the wheel. Top, Front, Side and Iso reset the view. The display uses the full mesh and a spatial index for picking. Orange and teal sheets show the cutters, not the final Boolean result.
+Set Overlap in mm (default 10). Automatic mode cuts at X thirds. In Manual XYZ select two endpoints per joint by right-clicking or typing. Rotate with left drag, pan with middle drag and zoom with the wheel. The orange and teal pairs show strip boundaries, not the internal seam. The line through the two points extends across the scan. Keep the strips separate and avoid ribs, holes and folds.
 
-Enable Manual XYZ and enter four XYZ positions in millimetres or right-click on the visible scan. The selector advances after each hit. Select any endpoint again to replace it. Coordinates are applied on Enter or focus loss.
+With Y travel and zero tilt, the scan should run along X with the outer surface facing +Z. Tilt rotates the thickness direction about Travel. For X travel the through axis starts at Y, for Z it starts at X. The higher side along the through axis belongs to the right part. The lower side belongs to the left. Use a single wall with nearly constant thickness. The interface approximates the mid-surface with 1 mm ray sampling and nearest valid samples for missing rays. No glue clearance is subtracted. Inspect the seam and print a test coupon first.
 
-Travel selects the direction along which bands progress. For Y travel at zero tilt, X sets the lateral position and Z is the through direction. Tilt rotates the through direction about the travel axis, so depth affects the cut at nonzero tilt. X travel uses Z as lateral and Y as through, Z travel uses Y as lateral and X as through. Both cuts share this orientation. For best results choose opposite edges along Travel. First and last bands extend to the bounding box, passing through the specified points. Interior bands alternate with a 2 × offset shift. Cut 1 must precede cut 2 along the lateral direction. Automatic mode still uses X thirds.
-
-Only simple, nearly planar holes can be capped. Open scans can be inspected before repair. Export requires a valid repaired solid.
+flap_part files retain assembly coordinates. K2 files are individual alternatives rotated to fit the nominal 350 mm cube, one print per file. The rotation search checks vertex bounds, not adhesion, supports or brim. Check the slicer. Missing K2 files mean no orientation was found for that part. See report.json for transforms and dimensions. Nonplanar hole repair remains limited.
 
 ## Original notes (legacy workflow)
 # 7hour

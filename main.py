@@ -27,7 +27,7 @@ class Window(QWidget):
         row=QHBoxLayout()
         self.offset=QDoubleSpinBox()
         self.offset.setRange(.01,10000)
-        self.offset.setValue(1.5)
+        self.offset.setValue(10)
         self.bands=QSpinBox()
         self.bands.setRange(2,100)
         self.bands.setValue(3)
@@ -38,7 +38,7 @@ class Window(QWidget):
         self.auto.setEnabled(False)
         self.buttons.append(self.auto)
         self.auto.clicked.connect(self.process_scan)
-        for widget in [QLabel('Step offset ± mm'),self.offset,QLabel('Bands'),self.bands,self.auto]:
+        for widget in [QLabel('Overlap mm'),self.offset,self.auto]:
             row.addWidget(widget)
         l.addLayout(row)
     def process_scan(self):
@@ -73,6 +73,12 @@ class Window(QWidget):
         for i,h in enumerate(report.get('holes',[])):
             self.holes.addItem(f"{i+1}: perimeter {h['perimeter']:.3f} | center {npformat(h['center'])} | size {npformat(h['size'])} | circularity {h['circularity']:.2f} | planarity {h['planarity']:.3f}")
         self.report.setPlainText(json.dumps(report,indent=2))
+        if 'printer' in report:
+            lines=[report['output']]
+            for i,pose in enumerate(report['printer'],1):
+                state='Fits K2' if pose['fits_350'] else 'No fit found'
+                lines.append(f"{i}: {state} | {npformat(pose['size_mm'])} mm")
+            QMessageBox.information(self,'K2 Plus / 350 mm','\n'.join(lines))
     def finished(self):
         self.worker.deleteLater(); self.worker=None; self.progress.hide(); self.browse.setEnabled(True)
         for b in [self.studio,self.offset,self.bands]:b.setEnabled(True)

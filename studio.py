@@ -9,7 +9,7 @@ from vtkmodules.vtkRenderingCore import vtkRenderer,vtkActor,vtkPolyDataMapper,v
 from vtkmodules.vtkCommonCore import vtkPoints
 from vtkmodules.vtkCommonDataModel import vtkPolyData,vtkCellArray,vtkStaticCellLocator
 from vtkmodules.util.numpy_support import numpy_to_vtk,numpy_to_vtkIdTypeArray
-from pipeline import profiles
+from lap import layout
 
 COLORS=[(1,.55,.12),(.12,.88,.86)]
 
@@ -179,8 +179,9 @@ class Studio(QWidget):
 
     def cuts(self):
         if self.manual.isChecked():
-            return dict(points=np.array([f.value() for f in self.fields]).reshape(2,2,3).tolist(),
+            return dict(lap=True,points=np.array([f.value() for f in self.fields]).reshape(2,2,3).tolist(),
                         axis=self.axis.currentIndex(),angle=self.angle.value())
+        return dict(lap=True,points=None,axis=1,angle=0)
 
     def draw(self):
         if self.mesh is None:
@@ -189,7 +190,7 @@ class Studio(QWidget):
             self.scene.RemoveActor(actor)
         self.guides.clear()
         cuts=self.cuts()
-        if cuts:
+        if cuts['points']:
             for pair,color in zip(cuts['points'],COLORS):
                 data=surface(pair)
                 cells=vtkCellArray()
@@ -202,8 +203,10 @@ class Studio(QWidget):
                 actor.GetProperty().RenderPointsAsSpheresOn()
                 self.guides.append(actor)
         try:
-            paths,frame,_,z,back,pad=profiles(self.mesh,self.offset.value(),self.bands.value(),cuts)
-            for path,color in zip(paths,COLORS):
+            strips,frame,_,z,back=layout(self.mesh,self.offset.value(),cuts)
+            pad=np.linalg.norm(self.mesh.extents)
+            paths=[edge for strip in strips for edge in (strip[:2],strip[2:])]
+            for path,color in zip(paths,[COLORS[0]]*2+[COLORS[1]]*2):
                 n=len(path)
                 vertices=np.vstack([np.column_stack((path,np.full(n,h))) for h in (z-pad*.005,back+pad*.005)])@frame.T
                 faces=[]
@@ -217,7 +220,7 @@ class Studio(QWidget):
                     line=self.actor(surface(edge),color)
                     line.GetProperty().SetLineWidth(3)
                     self.guides.append(line)
-            self.info.setText('Live cutter preview · Orange 1 / Teal 2')
+            self.info.setText('Overlap limits · Top goes right / bottom left')
         except ValueError as error:
             self.info.setText(str(error))
         self.scene.ResetCameraClippingRange()

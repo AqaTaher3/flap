@@ -63,6 +63,10 @@ def profiles(mesh, offset, bands, cuts):
 
 
 def split(mesh, offset, bands, cuts=None):
+    if isinstance(cuts,dict) and cuts.get('lap'):
+        from lap import split_lap
+        yield from split_lap(mesh,offset,cuts)
+        return
     paths,frame,x,z,back,pad=profiles(mesh,offset,bands,cuts)
     rest=mesh
     for path in paths:
@@ -116,6 +120,13 @@ def process(source, folder, target, tolerance, offset, bands, cuts=None):
             part.export(path)
             saved = status.load(path)
             validate(saved)
+            if isinstance(cuts,dict) and cuts.get('lap'):
+                from lap import printer_pose
+                pose=printer_pose(saved)
+                report.setdefault('printer',[]).append(pose)
+                if pose['fits_350']:
+                    printable=saved.copy().apply_transform(pose['transform'])
+                    printable.export(Path(tmp)/f'K2_{i}.stl')
             report['parts'].append(dict(file=path.name, faces=len(saved.faces), volume=float(saved.volume)))
         total = sum(p['volume'] for p in report['parts'])
         if not np.isclose(total, mesh.volume, rtol=1e-5, atol=0):

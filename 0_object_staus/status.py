@@ -1,46 +1,41 @@
-import trimesh
-from collections import Counter
 import numpy as np
+import trimesh
+from collections import defaultdict
 
+def load(path):
+    m = trimesh.load(path, force='mesh', process=True)
+    if not len(m.faces) or not np.isfinite(m.vertices).all():
+        raise ValueError('Empty or invalid mesh')
+    return m
 
+def boundaries(m):
+    counts = np.bincount(m.edges_unique_inverse, minlength=len(m.edges_unique))
+    edges = m.edges_unique[counts == 1]
+    graph = defaultdict(set)
+    for a,b in edges:
+        graph[int(a)].add(int(b)); graph[int(b)].add(int(a))
+    unseen = set(graph); loops=[]; irregular=0
+    while unseen:
+        start=min(unseen); stack=[start]; group=set()
+        while stack:
+            a=stack.pop()
+            if a in group: continue
+            group.add(a); stack.extend(graph[a]-group)
+        unseen-=group
+        if any(len(graph[a])!=2 for a in group):
+            irregular+=1; continue
+        seq=[start]; prev=None; cur=start
+        while True:
+            nxt=min(graph[cur]-({prev} if prev is not None else set()))
+            if nxt==start: break
+            seq.append(nxt); prev,cur=cur,nxt
+        p=m.vertices[seq]; center=p.mean(axis=0); _,_,basis=np.linalg.svd(p-center,full_matrices=False)
+        perimeter=float(np.linalg.norm(p-np.roll(p,1,axis=0),axis=1).sum())
+        xy=(p-center)@basis[:2].T
+        area=abs(float(np.sum(xy[:,0]*np.roll(xy[:,1],-1)-xy[:,1]*np.roll(xy[:,0],-1))/2))
+        loops.append(dict(ids=seq,center=center.tolist(),size=np.ptp(p,axis=0).tolist(),perimeter=perimeter,area=area,planarity=float(np.max(np.abs((p-center)@basis[-1]))),circularity=4*np.pi*area/max(perimeter**2,1e-30)))
+    return counts,loops,irregular
 
-path = r"C:\Users\A\Videos\Projects\kham flap mortezi\flapmortezi3 - Copy_10pct.stl"
-mesh = trimesh.load(path, force="mesh", process=True)
-
-print("Faces:", len(mesh.faces))
-print("Vertices:", len(mesh.vertices))
-print("Watertight:", mesh.is_watertight)
-print("Winding consistent:", mesh.is_winding_consistent)
-print("Euler number:", mesh.euler_number)
-
-# شمارش لبه‌های باز
-edges = np.sort(mesh.edges, axis=1)
-unique_edges, counts = np.unique(
-    edges, axis=0, return_counts=True
-)
-
-boundary = np.sum(counts == 1)
-non_manifold = np.sum(counts > 2)
-
-print("Boundary edges:", boundary)
-print("Non-manifold edges:", non_manifold)
-
-# تعداد اجزای جداگانه، بدون اجرای fill_holes
-components = trimesh.graph.connected_components(
-    mesh.face_adjacency,
-    min_len=1
-)
-
-print("Connected components:", len(components))
-
-
-
-# پارامتر	مقدار	تحلیل
-# Faces	4,999,114	بسیار سنگین
-# Vertices	2,500,130	تعداد رأس زیاد
-# Watertight	False	مش کاملاً بسته نیست
-# Winding consistent	True	جهت سطوح سازگار است
-# Euler number	-156	توپولوژی پیچیده
-# Boundary edges	1,458	لبه‌های باز وجود دارد
-# Non-manifold edges	0	بسیار خوب
-# Connected components	1	کل مدل یکپارچه است
+def analyze(m):
+    counts,loops,irregular=boundaries(m)
+    return {'vertices':len(m.vertices),'faces':len(m.faces),'edges':len(counts),'dimensions':m.extents.tolist(),'area':float(m.area),'volume':float(m.volume) if m.is_volume else None,'watertight':bool(m.is_watertight),'winding':bool(m.is_winding_consistent),'euler':int(m.euler_number),'boundary_edges':int((counts==1).sum()),'nonmanifold_edges':int((counts>2).sum()),'components':len(trimesh.graph.connected_components(m.face_adjacency,nodes=np.arange(len(m.faces)))),'duplicate_faces':int((~m.unique_faces()).sum()),'degenerate_faces':int((~m.nondegenerate_faces()).sum()),'irregular_boundaries':irregular,'holes':[{k:v for k,v in h.items() if k!='ids'} for h in loops]}

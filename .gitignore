@@ -1,37 +1,25 @@
-# Virtual environments
 venv/
 .venv/
 Virtualenv/
 env/
-
-# Python
 __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
-.mypy_cache/
-.ruff_cache/
-
-# IDE
 .idea/
 .vscode/
-
-# Environment variables
 .env
 .env.*
-
-# Generated files
 output/
 outputs/
 temp/
 logs/
 cache/
 *.log
-
-# Windows
-Thumbs.db
-Desktop.ini
-
-# Blender backups
+*.stl
+*.obj
+*.ply
 *.blend1
 *.blend2
+Thumbs.db
+Desktop.ini

@@ -1,0 +1,67 @@
+import sys, json, importlib
+from pathlib import Path
+from PySide6.QtCore import QThread, Signal, QSettings
+from PySide6.QtWidgets import (QApplication,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QFileDialog,QLineEdit,QPlainTextEdit,QProgressBar,QSpinBox,QDoubleSpinBox,QListWidget,QListWidgetItem,QMessageBox,QAbstractItemView)
+status=importlib.import_module('0_object_staus.status')
+reducer=importlib.import_module('1_reduce_mesh.Mesh_Reducer')
+repair=importlib.import_module('2_fill_soorakh.fill')
+class Worker(QThread):
+    done=Signal(object); failed=Signal(str)
+    def __init__(self,fn): super().__init__(); self.fn=fn
+    def run(self):
+        try:self.done.emit(self.fn())
+        except Exception as e:self.failed.emit(str(e))
+class Window(QWidget):
+    def __init__(self):
+        super().__init__(); self.setWindowTitle('FLAP | Mesh Workbench'); self.resize(960,720); self.setAcceptDrops(True); self.settings=QSettings('Flap','Workbench'); self.mesh=None; self.source=None; self.worker=None
+        l=QVBoxLayout(self); l.addWidget(QLabel('FLAP  /  Mesh Workbench')); l.addWidget(QLabel('Drop STL / OBJ / PLY here, or browse. Coordinates assumed millimetres.'))
+        row=QHBoxLayout(); self.path=QLineEdit(); self.path.setReadOnly(True); row.addWidget(self.path); self.browse=QPushButton('Browse…'); row.addWidget(self.browse); self.browse.clicked.connect(self.open); l.addLayout(row)
+        row=QHBoxLayout(); self.target=QSpinBox(); self.target.setRange(4,100000000); self.target.setValue(500000); self.tol=QDoubleSpinBox(); self.tol.setDecimals(3); self.tol.setRange(.001,100); self.tol.setValue(.1); row.addWidget(QLabel('Target faces')); row.addWidget(self.target); row.addWidget(QLabel('Sampled error limit (mm)')); row.addWidget(self.tol); l.addLayout(row)
+        row=QHBoxLayout(); self.reduce=QPushButton('Reduce faces'); self.fill=QPushButton('Repair selected holes'); self.save=QPushButton('Export STL…'); self.reset=QPushButton('Reload original'); self.buttons=[self.browse,self.reduce,self.fill,self.save,self.reset];
+        for b in self.buttons[1:]:row.addWidget(b); b.setEnabled(False)
+        l.addLayout(row); self.reduce.clicked.connect(self.optimize); self.fill.clicked.connect(self.patch); self.save.clicked.connect(self.export); self.reset.clicked.connect(lambda:self.load(self.source))
+        l.addWidget(QLabel('Boundary loops — select only confirmed scan defects. No automatic filling.')); self.holes=QListWidget(); self.holes.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); l.addWidget(self.holes); self.report=QPlainTextEdit(); self.report.setReadOnly(True); l.addWidget(self.report); self.progress=QProgressBar(); self.progress.hide(); l.addWidget(self.progress); l.addWidget(QLabel('Splitting: existing 3_boresh scripts retained, integration deferred.'))
+    def dragEnterEvent(self,e):
+        if e.mimeData().hasUrls() and len(e.mimeData().urls())==1:e.acceptProposedAction()
+    def dropEvent(self,e):
+        if not self.worker:self.load(e.mimeData().urls()[0].toLocalFile())
+    def open(self):
+        p,_=QFileDialog.getOpenFileName(self,'Select scan',self.settings.value('last',''),'3D meshes (*.stl *.obj *.ply)');
+        if p:self.load(p)
+    def load(self,p):
+        if not p or Path(p).suffix.lower() not in ('.stl','.obj','.ply'):return
+        self.run(lambda:(lambda m:(m,status.analyze(m),p))(status.load(p)))
+    def run(self,fn):
+        if self.worker:return
+        for b in self.buttons:b.setEnabled(False)
+        self.progress.setRange(0,0); self.progress.show(); self.worker=Worker(fn); self.worker.done.connect(self.result); self.worker.failed.connect(lambda s:QMessageBox.critical(self,'Processing failed',s)); self.worker.finished.connect(self.finished); self.worker.start()
+    def result(self,data):
+        m,report,p=data; self.mesh=m
+        if p:self.source=p; self.path.setText(p); self.settings.setValue('last',str(Path(p).parent))
+        self.holes.clear()
+        for i,h in enumerate(report.get('holes',[])):
+            self.holes.addItem(f"{i+1}: perimeter {h['perimeter']:.3f} | center {npformat(h['center'])} | size {npformat(h['size'])} | circularity {h['circularity']:.2f} | planarity {h['planarity']:.3f}")
+        self.report.setPlainText(json.dumps(report,indent=2))
+    def finished(self):
+        self.worker.deleteLater(); self.worker=None; self.progress.hide(); self.browse.setEnabled(True)
+        for b in self.buttons[1:]:b.setEnabled(self.mesh is not None)
+    def optimize(self):
+        m=self.mesh; target=self.target.value(); tol=self.tol.value()
+        def job():
+            out,r=reducer.reduce_mesh(m,target,tol); return out,dict(status.analyze(out),reduction=r),None
+        self.run(job)
+    def patch(self):
+        ids=[self.holes.row(x) for x in self.holes.selectedItems()]; m=self.mesh
+        if ids and QMessageBox.question(self,'Confirm','Fill selected boundaries only?')==QMessageBox.StandardButton.Yes:self.run(lambda:(*repair.repair(m,ids),None))
+    def export(self):
+        p,_=QFileDialog.getSaveFileName(self,'Export',str(Path(self.source).with_suffix(''))+'_edited.stl','STL (*.stl)')
+        if not p:return
+        if Path(p).resolve()==Path(self.source).resolve():QMessageBox.warning(self,'Protected','Choose a different output file');return
+        try:self.mesh.export(p)
+        except Exception as e:QMessageBox.critical(self,'Export failed',str(e))
+    def closeEvent(self,e):
+        if self.worker:e.ignore()
+        else:e.accept()
+def npformat(v):return ', '.join(f'{x:.2f}' for x in v)
+if __name__=='__main__':
+    app=QApplication(sys.argv); app.setStyle('Fusion'); w=Window(); w.show(); sys.exit(app.exec())

@@ -4,5 +4,6 @@ scipy
 shapely>=2
 mapbox-earcut
 pymeshlab
-open3d
+libigl>=2.6
+manifold3d>=3
 PySide6

@@ -22,3 +22,4 @@ flap_part files retain assembly coordinates. K2 files are individual alternative
 # 7hour
 from youtube chanel
 
+Run main.py in PyCharm to see progress and tracebacks in Run. The same messages are saved to logs/flap.log beside main.py with three rotated backups. Logs include local file paths and sample XYZ coordinates. Run python check_logs.py to test error reporting on an intentionally invalid mesh.

@@ -1,3 +1,4 @@
+from diagnostics import log, topology_error
 import importlib
 import json
 from pathlib import Path
@@ -84,15 +85,18 @@ def split(mesh, offset, bands, cuts=None):
 
 
 def process(source, folder, target, tolerance, offset, bands, cuts=None):
+    log.info('Cleanup | faces=%d target=%d tolerance=%s offset=%s cuts=%s',len(source.faces),target,tolerance,offset,cuts)
     mesh = source.copy()
     mesh.update_faces(mesh.unique_faces() & mesh.nondegenerate_faces())
     mesh.remove_unreferenced_vertices()
     mesh.fix_normals()
     info = status.analyze(mesh)
+    log.info('After cleanup | %s', {**info,'holes':len(info['holes'])})
     if info['irregular_boundaries'] or info['nonmanifold_edges']:
-        raise ValueError('Resolve irregular or non-manifold edges before filling')
+        raise ValueError(topology_error(mesh,info))
     count = len(info['holes'])
     if count:
+        log.info('Filling %d holes',count)
         mesh, _ = repair(mesh, range(count))
         mesh.fix_normals()
     validate(mesh)
@@ -102,11 +106,13 @@ def process(source, folder, target, tolerance, offset, bands, cuts=None):
         if target >= len(mesh.faces):
             break
         try:
+            log.info('Reducing to %d faces',target)
             candidate, result = reduce_mesh(mesh, target, tolerance)
             validate(candidate)
             mesh, reduction = candidate, result
             break
         except ValueError as error:
+            log.warning('Reduction rejected | %s',error)
             attempts.append(str(error))
             target = (target + len(mesh.faces) + 1) // 2
 
@@ -115,8 +121,10 @@ def process(source, folder, target, tolerance, offset, bands, cuts=None):
     report.update(output=str(dest), manual_x_mm=cuts, holes_filled=count, reduction=reduction,
                   rejected_attempts=attempts, offset_mm=offset, bands=bands, parts=[])
     with TemporaryDirectory(dir=folder) as tmp:
+        log.info('Splitting | %s',reduction)
         for i, part in enumerate(split(mesh, offset, bands, cuts), 1):
             path = Path(tmp) / f'flap_part_{i}.stl'
+            log.info('Exporting part %d | faces=%d',i,len(part.faces))
             part.export(path)
             saved = status.load(path)
             validate(saved)
@@ -133,5 +141,6 @@ def process(source, folder, target, tolerance, offset, bands, cuts=None):
             raise ValueError('Volume mismatch after cutting')
         (Path(tmp)/'report.json').write_text(json.dumps(report, indent=2))
         Path(tmp).rename(dest)
+    log.info('Saved output | %s',dest)
     return mesh, report
 

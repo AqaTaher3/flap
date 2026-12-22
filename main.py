@@ -1,3 +1,6 @@
+from diagnostics import configure, log, LOG_PATH
+if __name__ == '__main__':
+    configure()
 import sys, json, importlib
 from pathlib import Path
 from PySide6.QtCore import QThread, Signal, QSettings
@@ -9,8 +12,13 @@ class Worker(QThread):
     done=Signal(object); failed=Signal(str)
     def __init__(self,fn): super().__init__(); self.fn=fn
     def run(self):
-        try:self.done.emit(self.fn())
-        except Exception as e:self.failed.emit(str(e))
+        try:
+            result=self.fn()
+            log.info('Completed | %s', self.objectName())
+            self.done.emit(result)
+        except Exception as e:
+            log.exception('Failed | %s', self.objectName())
+            self.failed.emit(str(e))
 class Window(QWidget):
     def __init__(self):
         super().__init__(); self.setWindowTitle('FLAP | Mesh Workbench'); self.resize(960,720); self.setAcceptDrops(True); self.settings=QSettings('Flap','Workbench'); self.mesh=None; self.source=None; self.worker=None
@@ -50,7 +58,7 @@ class Window(QWidget):
         if folder:
             cuts=self.studio.cuts()
             args=(self.mesh,folder,self.target.value(),self.tol.value(),self.offset.value(),self.bands.value(),cuts)
-            self.run(lambda: (*process(*args),None))
+            self.run(lambda: (*process(*args),None), 'Full export')
     def dragEnterEvent(self,e):
         if e.mimeData().hasUrls() and len(e.mimeData().urls())==1:e.acceptProposedAction()
     def dropEvent(self,e):
@@ -60,13 +68,20 @@ class Window(QWidget):
         if p:self.load(p)
     def load(self,p):
         if not p or Path(p).suffix.lower() not in ('.stl','.obj','.ply'):return
-        self.run(lambda:(lambda m:(m,status.analyze(m),p))(status.load(p)))
-    def run(self,fn):
+        self.run(lambda:(lambda m:(m,status.analyze(m),p))(status.load(p)), f'Load {p}')
+    def failed(self,message):
+        location=str(LOG_PATH) if LOG_PATH.exists() else 'Run console'
+        self.report.appendPlainText(message)
+        QMessageBox.critical(self,'Processing failed',message+'\n\nLog: '+location)
+
+    def run(self,fn,operation):
         if self.worker:return
         for b in [*self.buttons,self.studio,self.offset,self.bands]:b.setEnabled(False)
-        self.progress.setRange(0,0); self.progress.show(); self.worker=Worker(fn); self.worker.done.connect(self.result); self.worker.failed.connect(lambda s:QMessageBox.critical(self,'Processing failed',s)); self.worker.finished.connect(self.finished); self.worker.start()
+        self.progress.setRange(0,0); self.progress.show(); self.worker=Worker(fn); self.worker.setObjectName(operation); log.info("Starting | %s",operation); self.worker.done.connect(self.result); self.worker.failed.connect(self.failed); self.worker.finished.connect(self.finished); self.worker.start()
     def result(self,data):
         m,report,p=data; self.mesh=m
+        log.info('Mesh | faces=%d holes=%d irregular_boundaries=%s nonmanifold_edges=%s',
+                 len(m.faces),len(report.get('holes',[])),report.get('irregular_boundaries'),report.get('nonmanifold_edges'))
         self.studio.load(m,bool(p))
         if p:self.source=p; self.path.setText(p); self.settings.setValue('last',str(Path(p).parent))
         self.holes.clear()
@@ -87,16 +102,20 @@ class Window(QWidget):
         m=self.mesh; target=self.target.value(); tol=self.tol.value()
         def job():
             out,r=reducer.reduce_mesh(m,target,tol); return out,dict(status.analyze(out),reduction=r),None
-        self.run(job)
+        self.run(job, f'Reduce target={target} tolerance={tol}')
     def patch(self):
         ids=[self.holes.row(x) for x in self.holes.selectedItems()]; m=self.mesh
-        if ids and QMessageBox.question(self,'Confirm','Fill selected boundaries only?')==QMessageBox.StandardButton.Yes:self.run(lambda:(*repair.repair(m,ids),None))
+        if ids and QMessageBox.question(self,'Confirm','Fill selected boundaries only?')==QMessageBox.StandardButton.Yes:self.run(lambda:(*repair.repair(m,ids),None), f'Repair holes {ids}')
     def export(self):
         p,_=QFileDialog.getSaveFileName(self,'Export',str(Path(self.source).with_suffix(''))+'_edited.stl','STL (*.stl)')
         if not p:return
         if Path(p).resolve()==Path(self.source).resolve():QMessageBox.warning(self,'Protected','Choose a different output file');return
-        try:self.mesh.export(p)
-        except Exception as e:QMessageBox.critical(self,'Export failed',str(e))
+        try:
+            self.mesh.export(p)
+            log.info('Saved %s',p)
+        except Exception as e:
+            log.exception('Export failed | %s',p)
+            self.failed(str(e))
     def closeEvent(self,e):
         if self.worker:e.ignore()
         else:

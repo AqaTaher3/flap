@@ -18,39 +18,64 @@ def validate(mesh):
         raise ValueError('Expected one closed solid. Check scan defects or cut positions.')
 
 
+def profiles(mesh, offset, bands, cuts):
+    from shapely.geometry import LineString
+    frame = np.eye(3)
+    xyz = isinstance(cuts, dict)
+    if xyz:
+        axis = cuts['axis']
+        u,v,w = np.roll(np.eye(3), 1-axis, axis=0)
+        t = np.radians(cuts['angle'])
+        frame = np.column_stack((u*np.cos(t)+w*np.sin(t), v, w*np.cos(t)-u*np.sin(t)))
+    corners = trimesh.bounds.corners(mesh.bounds) @ frame
+    x,y,z = corners.min(0)
+    right,top,back = corners.max(0)
+    pad = np.linalg.norm(mesh.extents)
+    if offset <= 0 or bands < (2 if cuts is None else 3):
+        raise ValueError('Check offset and band count')
+    steps = (-1.)**np.arange(bands)*offset
+    paths = []
+    for k in range(2):
+        start,end = y,top
+        if cuts is None:
+            values = x+(right-x)*(k+1)/3+steps
+        else:
+            if xyz:
+                (a,start,_),(b,end,_) = np.asarray(cuts['points'][k]) @ frame
+                if abs(end-start) < pad*1e-7:
+                    raise ValueError('Separate endpoints along the selected travel axis')
+                if start>end:
+                    start,end,a,b=end,start,b,a
+            else:
+                a,b=cuts[k]
+            values=np.linspace(a,b,bands)
+            values[1:-1]+=steps[1:-1]-offset
+        if min(values)<=x or max(values)>=right:
+            raise ValueError('Steps outside model bounds. Adjust points or offset.')
+        levels=np.linspace(start,end,bands+1)
+        levels[0],levels[-1]=y,top
+        if np.any(np.diff(levels)<=0):
+            raise ValueError('Choose endpoints within the model')
+        paths.append(np.column_stack((np.repeat(values,2),np.repeat(levels,2)[1:-1])))
+    if paths[0][0,0]>=paths[1][0,0] or LineString(paths[0]).intersects(LineString(paths[1])):
+        raise ValueError('Keep cut 1 before cut 2 without crossing or touching')
+    return paths,frame,x,z,back,pad
+
+
 def split(mesh, offset, bands, cuts=None):
-    (x, y, z), (_, top, _) = mesh.bounds
-    width, height, depth = mesh.extents
-    if offset <= 0 or bands < 2:
-        raise ValueError('Use positive offset and at least two bands')
-    steps = (-1.)**np.arange(bands) * offset
-    if cuts is None:
-        paths = x + width * np.array([[1.], [2.]]) / 3 + steps
-    else:
-        if bands < 3 or np.shape(cuts) != (2, 2):
-            raise ValueError('Manual mode requires two endpoint pairs and at least three bands')
-        paths = np.array([np.linspace(a,b,bands) for a,b in cuts])
-        paths[:,1:-1] += steps[1:-1] - offset
-    left,right = paths
-    if not np.all((x < left) & (left < right) & (right < x + width)):
-        raise ValueError('Keep both stepped cuts inside X bounds with cut 1 before cut 2')
-    if np.any(np.maximum(left[:-1],left[1:]) >= np.minimum(right[:-1],right[1:])):
-        raise ValueError('Cut steps intersect. Increase spacing or reduce offset.')
-    pad = max(mesh.extents)
-    rest = mesh
+    paths,frame,x,z,back,pad=profiles(mesh,offset,bands,cuts)
+    rest=mesh
     for path in paths:
-        levels = np.linspace(y, top, bands + 1)
-        levels[0] -= pad
-        levels[-1] += pad
-        profile = [(x - pad, levels[0])]
-        for i in range(bands):
-            u = path[i]
-            profile.extend([(u, levels[i]), (u, levels[i+1])])
-        profile.append((x - pad, levels[-1]))
-        tool = trimesh.creation.extrude_polygon(Polygon(profile), depth + 2*pad, engine='earcut')
-        tool.apply_translation([0, 0, z - pad])
-        yield rest.intersection(tool, engine='manifold')
-        rest = rest.difference(tool, engine='manifold')
+        path[0,1]-=pad
+        path[-1,1]+=pad
+        polygon=Polygon([(x-pad,path[0,1]),*path,(x-pad,path[-1,1])])
+        tool=trimesh.creation.extrude_polygon(polygon,back-z+2*pad,engine='earcut')
+        tool.apply_translation([0,0,z-pad])
+        transform=np.eye(4)
+        transform[:3,:3]=frame
+        tool.apply_transform(transform)
+        yield rest.intersection(tool,engine='manifold')
+        rest=rest.difference(tool,engine='manifold')
     yield rest
 
 

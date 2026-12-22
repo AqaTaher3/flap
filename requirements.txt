@@ -7,3 +7,4 @@ pymeshlab
 libigl>=2.6
 manifold3d>=3
 PySide6
+vtk>=9.4

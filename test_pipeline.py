@@ -22,3 +22,12 @@ with TemporaryDirectory() as folder:
     assert r['faces'] < len(sphere.faces)
     assert r['reduction']['sampled_max_error'] <= .5
 
+
+    from pipeline import profiles
+    import numpy as np
+    spec=dict(points=[[[-14,-12,3],[-12,13,-2]],[[9,-10,2],[11,14,-3]]],axis=1,angle=18)
+    paths,frame,*_=profiles(box,1,3,spec)
+    for path,pair in zip(paths,spec['points']):
+        assert np.allclose(path[[0,-1],0],(np.array(pair)@frame)[:,0])
+    _,r=process(box,folder,100,.1,1,3,spec)
+    assert len(r['parts'])==3

@@ -20,23 +20,10 @@ class Window(QWidget):
         row=QHBoxLayout(); self.reduce=QPushButton('Reduce faces'); self.fill=QPushButton('Repair selected holes'); self.save=QPushButton('Export STL…'); self.reset=QPushButton('Reload original'); self.buttons=[self.browse,self.reduce,self.fill,self.save,self.reset];
         for b in self.buttons[1:]:row.addWidget(b); b.setEnabled(False)
         l.addLayout(row); self.reduce.clicked.connect(self.optimize); self.fill.clicked.connect(self.patch); self.save.clicked.connect(self.export); self.reset.clicked.connect(lambda:self.load(self.source))
-        l.addWidget(QLabel('Boundary loops — select only confirmed scan defects. No automatic filling.')); self.holes=QListWidget(); self.holes.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); l.addWidget(self.holes); self.report=QPlainTextEdit(); self.report.setReadOnly(True); l.addWidget(self.report); self.progress=QProgressBar(); self.progress.hide(); l.addWidget(self.progress); l.addWidget(QLabel('Splitting: existing 3_boresh scripts retained, integration deferred.'))
-        from PySide6.QtWidgets import QCheckBox
-        self.cut_info=l.itemAt(l.count()-1).widget()
-        self.cut_info.setText('Load a scan to set cut positions')
-        row=QHBoxLayout()
-        self.manual=QCheckBox('Manual cuts (mm)')
-        row.addWidget(self.manual)
-        self.coords=[]
-        for label in ('1 Start X','1 End X','2 Start X','2 End X'):
-            field=QDoubleSpinBox()
-            field.setDecimals(4)
-            field.setEnabled(False)
-            self.manual.toggled.connect(field.setEnabled)
-            self.coords.append(field)
-            row.addWidget(QLabel(label))
-            row.addWidget(field)
-        l.addLayout(row)
+        l.addWidget(QLabel('Boundary loops — select only confirmed scan defects. Full export asks before filling all.')); self.holes=QListWidget(); self.holes.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); l.addWidget(self.holes); self.report=QPlainTextEdit(); self.report.setReadOnly(True); l.addWidget(self.report); self.progress=QProgressBar(); self.progress.hide(); l.addWidget(self.progress)
+        from studio import Studio
+        self.holes.setMaximumHeight(72)
+        self.report.setMaximumHeight(80)
         row=QHBoxLayout()
         self.offset=QDoubleSpinBox()
         self.offset.setRange(.01,10000)
@@ -44,7 +31,9 @@ class Window(QWidget):
         self.bands=QSpinBox()
         self.bands.setRange(2,100)
         self.bands.setValue(3)
-        self.manual.toggled.connect(lambda on:self.bands.setMinimum(3 if on else 2))
+        self.studio=Studio(self.offset,self.bands)
+        l.insertWidget(3,self.studio,1)
+        self.resize(1220,900)
         self.auto=QPushButton('Fill all holes → Reduce → Export 3 parts')
         self.auto.setEnabled(False)
         self.buttons.append(self.auto)
@@ -59,10 +48,7 @@ class Window(QWidget):
             return
         folder=QFileDialog.getExistingDirectory(self,'Choose parent folder for new output')
         if folder:
-            cuts=None
-            if self.manual.isChecked():
-                a,b,c,d=[field.value() for field in self.coords]
-                cuts=((a,b),(c,d))
+            cuts=self.studio.cuts()
             args=(self.mesh,folder,self.target.value(),self.tol.value(),self.offset.value(),self.bands.value(),cuts)
             self.run(lambda: (*process(*args),None))
     def dragEnterEvent(self,e):
@@ -77,16 +63,11 @@ class Window(QWidget):
         self.run(lambda:(lambda m:(m,status.analyze(m),p))(status.load(p)))
     def run(self,fn):
         if self.worker:return
-        for b in self.buttons:b.setEnabled(False)
+        for b in [*self.buttons,self.studio,self.offset,self.bands]:b.setEnabled(False)
         self.progress.setRange(0,0); self.progress.show(); self.worker=Worker(fn); self.worker.done.connect(self.result); self.worker.failed.connect(lambda s:QMessageBox.critical(self,'Processing failed',s)); self.worker.finished.connect(self.finished); self.worker.start()
     def result(self,data):
         m,report,p=data; self.mesh=m
-        (x,y,_),(right,top,_)=m.bounds
-        self.cut_info.setText(f'X range {x:.4f} to {right:.4f} mm   |   Start Y {y:.4f} → End Y {top:.4f}   |   Automatic thirds when unchecked')
-        for i,field in enumerate(self.coords):
-            field.setRange(x,right)
-            if p:
-                field.setValue(x+(right-x)*(1+i//2)/3)
+        self.studio.load(m,bool(p))
         if p:self.source=p; self.path.setText(p); self.settings.setValue('last',str(Path(p).parent))
         self.holes.clear()
         for i,h in enumerate(report.get('holes',[])):
@@ -94,6 +75,7 @@ class Window(QWidget):
         self.report.setPlainText(json.dumps(report,indent=2))
     def finished(self):
         self.worker.deleteLater(); self.worker=None; self.progress.hide(); self.browse.setEnabled(True)
+        for b in [self.studio,self.offset,self.bands]:b.setEnabled(True)
         for b in self.buttons[1:]:b.setEnabled(self.mesh is not None)
     def optimize(self):
         m=self.mesh; target=self.target.value(); tol=self.tol.value()
@@ -111,7 +93,9 @@ class Window(QWidget):
         except Exception as e:QMessageBox.critical(self,'Export failed',str(e))
     def closeEvent(self,e):
         if self.worker:e.ignore()
-        else:e.accept()
+        else:
+            self.studio.canvas.Finalize()
+            e.accept()
 def npformat(v):return ', '.join(f'{x:.2f}' for x in v)
 if __name__=='__main__':
     app=QApplication(sys.argv); app.setStyle('Fusion'); w=Window(); w.show(); sys.exit(app.exec())
